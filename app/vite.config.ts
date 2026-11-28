@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -124,9 +125,60 @@ function inlineFavicon(): Plugin {
   };
 }
 
+
+const PWA_ICONS = [
+  { file: 'pwa-192.png', sizes: '192x192', purpose: 'any' },
+  { file: 'pwa-512.png', sizes: '512x512', purpose: 'any' },
+  { file: 'pwa-maskable-512.png', sizes: '512x512', purpose: 'maskable' },
+];
+
+/**
+ * static 전용 PWA: manifest·아이콘을 내고, 번들 목록으로 앱 셸 사전 저장 서비스 워커(src/pwa/sw.js)를 만든다.
+ * 서비스 워커는 file:// 에서 쓸 수 없으므로 single·dev 에는 manifest 링크도 넣지 않는다. WASM(engines/)은 사전 저장 대상이 아니다.
+ */
+function pwaPlugin(target: Target): Plugin {
+  const theme = '#d7141e';
+  return {
+    name: 'pwa',
+    apply: () => target === 'static',
+    transformIndexHtml: () => [{ tag: 'link', attrs: { rel: 'manifest', href: './manifest.webmanifest' }, injectTo: 'head' }, { tag: 'meta', attrs: { name: 'theme-color', content: theme }, injectTo: 'head' }],
+    generateBundle(_o, bundle) {
+      const manifest = {
+        name: '쪽매',
+        short_name: '쪽매',
+        description: '브라우저 안에서만 도는 PDF 편집기',
+        lang: 'ko',
+        start_url: './',
+        scope: './',
+        id: './',
+        display: 'standalone',
+        background_color: '#f5f5f5',
+        theme_color: theme,
+        icons: PWA_ICONS.map((i) => ({ src: `icons/${i.file}`, sizes: i.sizes, type: 'image/png', purpose: i.purpose })),
+        file_handlers: [{ action: './', accept: { 'application/pdf': ['.pdf'] } }],
+      };
+      this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: JSON.stringify(manifest, null, 2) });
+      for (const i of PWA_ICONS) this.emitFile({ type: 'asset', fileName: `icons/${i.file}`, source: readFileSync(join(root, 'src/assets', i.file)) });
+
+      // 번들(해시 파일명 포함)과 아이콘·manifest 만 저장한다. engines/ 와 sw.js 자신은 뺀다.
+      const names = Object.keys(bundle).filter((n) => !n.startsWith('engines/'));
+      const precache = ['./', ...names.map((n) => `./${n}`), 'manifest.webmanifest', ...PWA_ICONS.map((i) => `icons/${i.file}`)].map((u) => (u.startsWith('./') ? u : `./${u}`));
+      const uniq = [...new Set(precache)];
+      const hash = createHash('sha256').update(uniq.join(String.fromCharCode(10)));
+      for (const n of names) {
+        const o = bundle[n];
+        hash.update(o.type === 'chunk' ? o.code : o.source);
+      }
+      const version = hash.digest('hex').slice(0, 12);
+      const sw = readFileSync(join(root, 'src/pwa/sw.js'), 'utf8').replace('__VERSION__', version).replace('__PRECACHE__', JSON.stringify(uniq));
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source: sw });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const target: Target = mode === 'static' || mode === 'single' ? mode : 'dev';
-  const plugins: PluginOption[] = [svelte(), mupdfNoWasmAsset(), engineWorkerCode(target), engineBinaries(target)];
+  const plugins: PluginOption[] = [svelte(), mupdfNoWasmAsset(), engineWorkerCode(target), engineBinaries(target), pwaPlugin(target)];
   if (target === 'single') plugins.push(inlineFavicon(), viteSingleFile());
 
   return {

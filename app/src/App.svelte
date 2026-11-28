@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { panelIn, panelOut, popIn, popOut, rangeFill, reduced, scrimFade, softOut } from './lib/motion';
   import { noteState } from './lib/motion/page-flip';
   import { gestureActive } from './lib/drag-session';
@@ -8,6 +8,7 @@
   import { hasHangul, type Tool } from './lib/annot-geom';
   import { AnnotUi, type AnnotApi } from './lib/annot-ui.svelte';
   import EngineStatus from './lib/EngineStatus.svelte';
+  import { consumeLaunchFiles } from './lib/pwa';
   import { FindState } from './lib/find.svelte';
   import FindBar from './lib/FindBar.svelte';
   import FindMarks from './lib/FindMarks.svelte';
@@ -190,11 +191,13 @@
   const isPdfLike = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 
   /** 고른 파일은 모두 새 탭으로 연다(현재 문서는 그대로) */
-  function accept(list: FileList | null | undefined) {
+  function accept(list: FileList | File[] | null | undefined) {
     if (!list || !list.length) return;
     const all = Array.from(list);
     void ws.openFiles(all.filter(isPdfLike), all.filter((f) => !isPdfLike(f)));
   }
+
+  onMount(() => consumeLaunchFiles((files) => accept(files)));
 
   function onPick() {
     accept(input.files);
